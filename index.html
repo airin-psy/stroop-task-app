@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Stroop Color-Word Task</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; background: #121212; color: #f5f5f5;
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; padding: 16px;
+    }
+    .container {
+      width: 100%; max-width: 540px; background: #1e1e1e;
+      padding: 24px; border-radius: 16px; text-align: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 12px; }
+    p { color: #cccccc; line-height: 1.5; font-size: 0.95rem; }
+    input {
+      width: 100%; padding: 12px; margin: 16px 0; border-radius: 8px;
+      border: 1px solid #444; background: #2a2a2a; color: #fff; font-size: 1rem;
+    }
+    .btn-primary {
+      width: 100%; padding: 14px; font-size: 1rem; font-weight: 600;
+      border: none; border-radius: 8px; background: #3b82f6; color: white;
+      cursor: pointer; transition: 0.2s;
+    }
+    .btn-primary:hover { background: #2563eb; }
+    .stimulus-box {
+      height: 180px; display: flex; justify-content: center; align-items: center;
+      font-size: 3.2rem; font-weight: 800; letter-spacing: 2px;
+      margin: 20px 0; background: #141414; border-radius: 12px;
+      user-select: none;
+    }
+    .controls {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+    }
+    .color-btn {
+      padding: 16px 10px; font-size: 1rem; font-weight: 700;
+      border: 2px solid #333; border-radius: 10px; cursor: pointer;
+      color: #fff; background: #292929; transition: transform 0.08s;
+      touch-action: manipulation;
+    }
+    .color-btn:active { transform: scale(0.96); }
+    .key-hint { display: block; font-size: 0.75rem; font-weight: 400; color: #aaa; margin-top: 4px; }
+    .status-bar { font-size: 0.85rem; color: #9ca3af; margin-bottom: 8px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <div id="screen-intro">
+    <h1>Tes Stroop (Stroop Task)</h1>
+    <p>Pilih <strong>WARNA TINTA</strong> dari kata yang muncul, bukan arti katanya. Jawab secepat dan seakurat mungkin (maksimal 2 detik per kata).</p>
+    <p>Anda akan menjalani <strong>5 percobaan latihan</strong> terlebih dahulu sebelum <strong>40 percobaan utama</strong> dimulai.</p>
+    <input type="text" id="participant-id" placeholder="Masukkan ID / Inisial Partisipan" required />
+    <button class="btn-primary" onclick="startExperiment()">Mulai Latihan</button>
+  </div>
+
+  <div id="screen-transition" class="hidden">
+    <h1>Sesi Latihan Selesai</h1>
+    <p>Bagus! Sekarang Anda akan masuk ke <strong>40 percobaan utama</strong> yang datanya akan direkam.</p>
+    <button class="btn-primary" onclick="startMainTrials()">Mulai Tes Utama</button>
+  </div>
+
+  <div id="screen-task" class="hidden">
+    <div class="status-bar" id="trial-counter">Latihan: 1 / 5</div>
+    <div class="stimulus-box" id="stimulus">+</div>
+    <div class="controls">
+      <button class="color-btn" style="border-color:#ef4444" onclick="handleResponse('MERAH')">
+        MERAH <span class="key-hint">[Tombol D]</span>
+      </button>
+      <button class="color-btn" style="border-color:#3b82f6" onclick="handleResponse('BIRU')">
+        BIRU <span class="key-hint">[Tombol F]</span>
+      </button>
+      <button class="color-btn" style="border-color:#22c55e" onclick="handleResponse('HIJAU')">
+        HIJAU <span class="key-hint">[Tombol J]</span>
+      </button>
+      <button class="color-btn" style="border-color:#eab308" onclick="handleResponse('KUNING')">
+        KUNING <span class="key-hint">[Tombol K]</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="screen-end" class="hidden">
+    <h1>Terima Kasih!</h1>
+    <p id="save-status">Menyimpan hasil percobaan ke Google Sheets...</p>
+  </div>
+</div>
+
+<script>
+  const SCRIPT_URL = "PASTE_WEB_APP_URL_ANDA_DI_SINI";
+
+  const COLORS = [
+    { name: "MERAH", hex: "#ef4444" },
+    { name: "BIRU", hex: "#3b82f6" },
+    { name: "HIJAU", hex: "#22c55e" },
+    { name: "KUNING", hex: "#eab308" }
+  ];
+
+  const KEY_MAP = { "d": "MERAH", "f": "BIRU", "j": "HIJAU", "k": "KUNING" };
+  const MAX_STIMULUS_MS = 2000;
+  const ISI_MS = 500;
+
+  let participantId = "";
+  let phase = "practice";
+  let trialList = [];
+  let currentIndex = 0;
+  let trialStartTime = 0;
+  let awaitingResponse = false;
+  let stimulusTimer = null;
+  let recordedData = [];
+
+  function detectDevice() {
+    return /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? "Mobile" : "Desktop/Laptop";
+  }
+
+  function generateTrials(count) {
+    let trials = [];
+    for (let i = 0; i < count; i++) {
+      const isCongruent = i % 2 === 0;
+      const ink = COLORS[Math.floor(Math.random() * COLORS.length)];
+      let wordObj = ink;
+      if (!isCongruent) {
+        const others = COLORS.filter(c => c.name !== ink.name);
+        wordObj = others[Math.floor(Math.random() * others.length)];
+      }
+      trials.push({
+        word: wordObj.name,
+        inkColor: ink.name,
+        hex: ink.hex,
+        condition: isCongruent ? "Congruent" : "Incongruent"
+      });
+    }
+    return trials.sort(() => Math.random() - 0.5);
+  }
+
+  function startExperiment() {
+    const input = document.getElementById("participant-id").value.trim();
+    if (!input) {
+      alert("Harap isi ID atau inisial partisipan terlebih dahulu.");
+      return;
+    }
+    participantId = input;
+    phase = "practice";
+    trialList = generateTrials(5);
+    currentIndex = 0;
+    showScreen("screen-task");
+    runInterTrialInterval();
+  }
+
+  function startMainTrials() {
+    phase = "main";
+    trialList = generateTrials(40);
+    currentIndex = 0;
+    recordedData = [];
+    showScreen("screen-task");
+    runInterTrialInterval();
+  }
+
+  function runInterTrialInterval() {
+    if (currentIndex >= trialList.length) {
+      if (phase === "practice") {
+        showScreen("screen-transition");
+      } else {
+        finishExperiment();
+      }
+      return;
+    }
+
+    awaitingResponse = false;
+    const stimEl = document.getElementById("stimulus");
+    stimEl.textContent = "+";
+    stimEl.style.color = "#666666";
+
+    const label = phase === "practice" ? "Latihan" : "Percobaan Utama";
+    document.getElementById("trial-counter").textContent = `${label}: ${currentIndex + 1} / ${trialList.length}`;
+
+    setTimeout(showStimulus, ISI_MS);
+  }
+
+  function showStimulus() {
+    const current = trialList[currentIndex];
+    const stimEl = document.getElementById("stimulus");
+    stimEl.textContent = current.word;
+    stimEl.style.color = current.hex;
+
+    trialStartTime = performance.now();
+    awaitingResponse = true;
+
+    stimulusTimer = setTimeout(() => {
+      if (awaitingResponse) {
+        recordAndAdvance("TIMEOUT", MAX_STIMULUS_MS);
+      }
+    }, MAX_STIMULUS_MS);
+  }
+
+  function handleResponse(selectedColor) {
+    if (!awaitingResponse) return;
+    clearTimeout(stimulusTimer);
+    const rt = Math.round(performance.now() - trialStartTime);
+    recordAndAdvance(selectedColor, rt);
+  }
+
+  function recordAndAdvance(response, rt) {
+    awaitingResponse = false;
+    const current = trialList[currentIndex];
+
+    if (phase === "main") {
+      recordedData.push({
+        trialNumber: currentIndex + 1,
+        phase: "Main",
+        word: current.word,
+        inkColor: current.inkColor,
+        condition: current.condition,
+        response: response,
+        accuracy: response === current.inkColor ? 1 : 0,
+        rt: rt
+      });
+    }
+
+    currentIndex++;
+    runInterTrialInterval();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const key = e.key.toLowerCase();
+    if (KEY_MAP[key] && awaitingResponse) {
+      handleResponse(KEY_MAP[key]);
+    }
+  });
+
+  function showScreen(id) {
+    ["screen-intro", "screen-transition", "screen-task", "screen-end"].forEach(s => {
+      document.getElementById(s).classList.add("hidden");
+    });
+    document.getElementById(id).classList.remove("hidden");
+  }
+
+  function finishExperiment() {
+    showScreen("screen-end");
+    const payload = {
+      participantId: participantId,
+      device: detectDevice(),
+      trials: recordedData
+    };
+
+    fetch(SCRIPT_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+    .then(() => {
+      document.getElementById("save-status").textContent =
+        "Data 40 percobaan berhasil dikirim ke Google Sheets! Anda dapat menutup halaman ini.";
+    })
+    .catch((err) => {
+      document.getElementById("save-status").textContent =
+        "Terjadi kesalahan koneksi saat menyimpan data: " + err;
+    });
+  }
+</script>
+
+</body>
+</html>
